@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+.venv/
+*.egg-info/
+dist/
+build/
+
+# Environment
+.env
+.env.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Data
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# PlatformIO
+firmware/*/.pio/
+firmware/*/.vscode/
+
+# Logs
+*.log
+
+# Secrets
+*.pem
+*.key
+credentials.json

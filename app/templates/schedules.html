@@ -1,0 +1,355 @@
+{% extends "base.html" %}
+
+{% block title %}Schedules - Solar Control{% endblock %}
+
+{% block content %}
+<div x-data="schedulesPage()" x-init="init()">
+    <div class="flex justify-between items-center mb-6">
+        <div>
+            <h1 class="text-2xl font-bold text-white">Schedules</h1>
+            <p class="text-gray-400">Automated valve and VFD control</p>
+        </div>
+        <button
+            @click="showAddModal = true"
+            class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
+        >Add Schedule</button>
+    </div>
+
+    <!-- Schedules List -->
+    <div class="bg-gray-800 rounded-lg overflow-hidden">
+        <table class="min-w-full divide-y divide-gray-700">
+            <thead class="bg-gray-750">
+                <tr>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-400 uppercase tracking-wider">Name</th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-400 uppercase tracking-wider">Action</th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-400 uppercase tracking-wider">Schedule</th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-400 uppercase tracking-wider">Last Run</th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-400 uppercase tracking-wider">Status</th>
+                    <th class="px-6 py-3 text-right text-xs font-medium text-gray-400 uppercase tracking-wider">Actions</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-700">
+                <template x-for="schedule in schedules" :key="schedule.id">
+                    <tr>
+                        <td class="px-6 py-4 whitespace-nowrap">
+                            <div class="text-sm font-medium text-white" x-text="schedule.name"></div>
+                            <div class="text-sm text-gray-400" x-text="getDeviceName(schedule.device_id)"></div>
+                        </td>
+                        <td class="px-6 py-4 whitespace-nowrap">
+                            <span class="px-2 py-1 text-xs rounded-full"
+                                :class="{
+                                    'bg-green-600': schedule.action.includes('open') || schedule.action.includes('start'),
+                                    'bg-red-600': schedule.action.includes('close') || schedule.action.includes('stop'),
+                                    'bg-blue-600': schedule.action.includes('freq')
+                                }"
+                                x-text="formatAction(schedule.action, schedule.action_params)"
+                            ></span>
+                        </td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-300" x-text="describeCron(schedule.cron_expression)"></td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-400" x-text="schedule.last_run ? formatDate(schedule.last_run) : 'Never'"></td>
+                        <td class="px-6 py-4 whitespace-nowrap">
+                            <button
+                                @click="toggleSchedule(schedule)"
+                                class="relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none"
+                                :class="schedule.enabled ? 'bg-green-600' : 'bg-gray-600'"
+                            >
+                                <span
+                                    class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out"
+                                    :class="schedule.enabled ? 'translate-x-5' : 'translate-x-0'"
+                                ></span>
+                            </button>
+                        </td>
+                        <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                            <button @click="editSchedule(schedule)" class="text-blue-400 hover:text-blue-300 mr-3">Edit</button>
+                            <button @click="deleteSchedule(schedule.id)" class="text-red-400 hover:text-red-300">Delete</button>
+                        </td>
+                    </tr>
+                </template>
+            </tbody>
+        </table>
+
+        <div x-show="schedules.length === 0" class="p-12 text-center">
+            <svg class="mx-auto h-12 w-12 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <h3 class="mt-2 text-sm font-medium text-white">No schedules</h3>
+            <p class="mt-1 text-sm text-gray-400">Create automated schedules for your devices.</p>
+        </div>
+    </div>
+
+    <!-- Add/Edit Schedule Modal -->
+    <div x-show="showAddModal" x-cloak class="fixed inset-0 z-50 overflow-y-auto">
+        <div class="flex items-center justify-center min-h-screen px-4">
+            <div class="fixed inset-0 bg-black opacity-50" @click="closeModal"></div>
+            <div class="relative bg-gray-800 rounded-lg max-w-lg w-full p-6">
+                <h2 class="text-xl font-bold text-white mb-4" x-text="editingSchedule ? 'Edit Schedule' : 'Add New Schedule'"></h2>
+
+                <form @submit.prevent="saveSchedule">
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-300">Name</label>
+                            <input type="text" x-model="form.name" required
+                                class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white"
+                                placeholder="e.g., Morning irrigation">
+                        </div>
+
+                        <div>
+                            <label class="block text-sm font-medium text-gray-300">Device</label>
+                            <select x-model="form.device_id" required @change="updateActions"
+                                class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white">
+                                <option value="">Select device...</option>
+                                <template x-for="device in devices" :key="device.id">
+                                    <option :value="device.id" x-text="device.name"></option>
+                                </template>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label class="block text-sm font-medium text-gray-300">Action</label>
+                            <select x-model="form.action" required
+                                class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white">
+                                <option value="">Select action...</option>
+                                <template x-for="action in availableActions" :key="action.value">
+                                    <option :value="action.value" x-text="action.label"></option>
+                                </template>
+                            </select>
+                        </div>
+
+                        <div x-show="form.action === 'valve_open' || form.action === 'valve_close'">
+                            <label class="block text-sm font-medium text-gray-300">Channel</label>
+                            <select x-model="form.channel"
+                                class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white">
+                                <option value="0">Channel 0</option>
+                                <option value="1">Channel 1</option>
+                                <option value="2">Channel 2</option>
+                                <option value="3">Channel 3</option>
+                            </select>
+                        </div>
+
+                        <div x-show="form.action === 'vfd_set_freq'">
+                            <label class="block text-sm font-medium text-gray-300">Frequency (Hz)</label>
+                            <input type="number" x-model="form.frequency" min="0" max="60" step="0.5"
+                                class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white">
+                        </div>
+
+                        <div>
+                            <label class="block text-sm font-medium text-gray-300">Schedule (Cron Expression)</label>
+                            <input type="text" x-model="form.cron_expression" required
+                                class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white"
+                                placeholder="0 6 * * *">
+                            <p class="mt-1 text-xs text-gray-500">Format: minute hour day month weekday (e.g., "0 6 * * *" = 6:00 AM daily)</p>
+                        </div>
+
+                        <!-- Quick Schedule Buttons -->
+                        <div class="flex flex-wrap gap-2">
+                            <button type="button" @click="form.cron_expression = '0 6 * * *'" class="px-2 py-1 text-xs bg-gray-700 hover:bg-gray-600 text-gray-300 rounded">6 AM Daily</button>
+                            <button type="button" @click="form.cron_expression = '0 18 * * *'" class="px-2 py-1 text-xs bg-gray-700 hover:bg-gray-600 text-gray-300 rounded">6 PM Daily</button>
+                            <button type="button" @click="form.cron_expression = '0 */2 * * *'" class="px-2 py-1 text-xs bg-gray-700 hover:bg-gray-600 text-gray-300 rounded">Every 2 Hours</button>
+                            <button type="button" @click="form.cron_expression = '*/30 * * * *'" class="px-2 py-1 text-xs bg-gray-700 hover:bg-gray-600 text-gray-300 rounded">Every 30 Min</button>
+                        </div>
+
+                        <div class="flex items-center">
+                            <input type="checkbox" x-model="form.enabled" id="enabled" class="h-4 w-4 rounded border-gray-600 bg-gray-700 text-blue-600">
+                            <label for="enabled" class="ml-2 text-sm text-gray-300">Enabled</label>
+                        </div>
+                    </div>
+
+                    <div class="flex justify-end space-x-3 mt-6">
+                        <button type="button" @click="closeModal"
+                            class="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg">Cancel</button>
+                        <button type="submit" :disabled="loading"
+                            class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg">Save</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    function schedulesPage() {
+        return {
+            loading: false,
+            schedules: [],
+            devices: [],
+            showAddModal: false,
+            editingSchedule: null,
+            availableActions: [],
+            form: {
+                name: '',
+                device_id: '',
+                action: '',
+                channel: 0,
+                frequency: 50,
+                cron_expression: '0 6 * * *',
+                enabled: true
+            },
+
+            async init() {
+                await this.loadData();
+            },
+
+            async loadData() {
+                try {
+                    const [schedules, devices] = await Promise.all([
+                        api('GET', '/api/schedules'),
+                        api('GET', '/api/devices')
+                    ]);
+                    this.schedules = schedules;
+                    this.devices = devices;
+                } catch (e) {
+                    showToast('Failed to load data', 'error');
+                }
+            },
+
+            updateActions() {
+                const device = this.devices.find(d => d.id == this.form.device_id);
+                if (!device) {
+                    this.availableActions = [];
+                    return;
+                }
+
+                if (device.device_type === 'valve_node') {
+                    this.availableActions = [
+                        { value: 'valve_open', label: 'Open Valve' },
+                        { value: 'valve_close', label: 'Close Valve' }
+                    ];
+                } else if (device.device_type === 'vfd_node') {
+                    this.availableActions = [
+                        { value: 'vfd_start', label: 'Start VFD' },
+                        { value: 'vfd_stop', label: 'Stop VFD' },
+                        { value: 'vfd_set_freq', label: 'Set Frequency' }
+                    ];
+                }
+            },
+
+            getDeviceName(deviceId) {
+                const device = this.devices.find(d => d.id === deviceId);
+                return device ? device.name : 'Unknown';
+            },
+
+            formatAction(action, params) {
+                const paramsObj = params ? JSON.parse(params) : {};
+                switch (action) {
+                    case 'valve_open': return `Open Valve (Ch ${paramsObj.channel || 0})`;
+                    case 'valve_close': return `Close Valve (Ch ${paramsObj.channel || 0})`;
+                    case 'vfd_start': return 'Start VFD';
+                    case 'vfd_stop': return 'Stop VFD';
+                    case 'vfd_set_freq': return `Set ${paramsObj.frequency || 50} Hz`;
+                    default: return action;
+                }
+            },
+
+            describeCron(cron) {
+                const parts = cron.split(' ');
+                if (parts.length !== 5) return cron;
+
+                const [min, hour, day, month, dow] = parts;
+
+                if (min === '0' && hour !== '*' && day === '*' && month === '*' && dow === '*') {
+                    return `Daily at ${hour}:00`;
+                }
+                if (min.startsWith('*/')) {
+                    return `Every ${min.slice(2)} minutes`;
+                }
+                if (hour.startsWith('*/')) {
+                    return `Every ${hour.slice(2)} hours`;
+                }
+                return cron;
+            },
+
+            editSchedule(schedule) {
+                this.editingSchedule = schedule;
+                const params = schedule.action_params ? JSON.parse(schedule.action_params) : {};
+                this.form = {
+                    name: schedule.name,
+                    device_id: schedule.device_id,
+                    action: schedule.action,
+                    channel: params.channel || 0,
+                    frequency: params.frequency || 50,
+                    cron_expression: schedule.cron_expression,
+                    enabled: schedule.enabled
+                };
+                this.updateActions();
+                this.showAddModal = true;
+            },
+
+            closeModal() {
+                this.showAddModal = false;
+                this.editingSchedule = null;
+                this.form = {
+                    name: '',
+                    device_id: '',
+                    action: '',
+                    channel: 0,
+                    frequency: 50,
+                    cron_expression: '0 6 * * *',
+                    enabled: true
+                };
+            },
+
+            async saveSchedule() {
+                this.loading = true;
+
+                // Build action_params
+                let action_params = null;
+                if (this.form.action === 'valve_open' || this.form.action === 'valve_close') {
+                    action_params = JSON.stringify({ channel: parseInt(this.form.channel) });
+                } else if (this.form.action === 'vfd_set_freq') {
+                    action_params = JSON.stringify({ frequency: parseFloat(this.form.frequency) });
+                }
+
+                const payload = {
+                    name: this.form.name,
+                    device_id: parseInt(this.form.device_id),
+                    action: this.form.action,
+                    action_params: action_params,
+                    cron_expression: this.form.cron_expression,
+                    enabled: this.form.enabled
+                };
+
+                try {
+                    if (this.editingSchedule) {
+                        await api('PUT', `/api/schedules/${this.editingSchedule.id}`, payload);
+                        showToast('Schedule updated', 'success');
+                    } else {
+                        await api('POST', '/api/schedules', payload);
+                        showToast('Schedule created', 'success');
+                    }
+                    this.closeModal();
+                    await this.loadData();
+                } catch (e) {
+                    showToast('Failed to save schedule', 'error');
+                }
+                this.loading = false;
+            },
+
+            async toggleSchedule(schedule) {
+                try {
+                    await api('PUT', `/api/schedules/${schedule.id}`, { enabled: !schedule.enabled });
+                    await this.loadData();
+                } catch (e) {
+                    showToast('Failed to update schedule', 'error');
+                }
+            },
+
+            async deleteSchedule(id) {
+                if (!confirm('Delete this schedule?')) return;
+                try {
+                    await api('DELETE', `/api/schedules/${id}`);
+                    showToast('Schedule deleted', 'success');
+                    await this.loadData();
+                } catch (e) {
+                    showToast('Failed to delete schedule', 'error');
+                }
+            },
+
+            formatDate(dateStr) {
+                return new Date(dateStr).toLocaleString();
+            }
+        }
+    }
+</script>
+{% endblock %}

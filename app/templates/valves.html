@@ -1,0 +1,200 @@
+{% extends "base.html" %}
+
+{% block title %}Valves - Solar Control{% endblock %}
+
+{% block content %}
+<div x-data="valvesPage()" x-init="init()">
+    <div class="flex justify-between items-center mb-6">
+        <div>
+            <h1 class="text-2xl font-bold text-white">Valve Control</h1>
+            <p class="text-gray-400">Manage latching solenoid valves</p>
+        </div>
+        <button
+            @click="showAddModal = true"
+            class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
+        >Add Valve</button>
+    </div>
+
+    <!-- Valves Grid -->
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <template x-for="valve in valves" :key="valve.id">
+            <div class="bg-gray-800 rounded-lg p-6">
+                <div class="flex items-center justify-between mb-4">
+                    <h3 class="text-lg font-semibold text-white" x-text="valve.name"></h3>
+                    <span
+                        class="px-2 py-1 text-xs rounded-full"
+                        :class="valve.state === 'open' ? 'bg-green-600 text-white' : valve.state === 'closed' ? 'bg-red-600 text-white' : 'bg-gray-600 text-gray-300'"
+                        x-text="valve.state.toUpperCase()"
+                    ></span>
+                </div>
+
+                <div class="text-sm text-gray-400 mb-4">
+                    <p>Channel: <span class="text-white" x-text="valve.channel"></span></p>
+                    <p>Last Changed: <span class="text-white" x-text="valve.last_changed ? formatDate(valve.last_changed) : 'Never'"></span></p>
+                </div>
+
+                <div class="flex space-x-2">
+                    <button
+                        @click="controlValve(valve.id, 'open')"
+                        :disabled="valve.state === 'open' || loading"
+                        class="flex-1 px-4 py-2 bg-green-600 hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition"
+                    >
+                        <span class="flex items-center justify-center">
+                            <svg class="w-5 h-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7" />
+                            </svg>
+                            Open
+                        </span>
+                    </button>
+                    <button
+                        @click="controlValve(valve.id, 'close')"
+                        :disabled="valve.state === 'closed' || loading"
+                        class="flex-1 px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition"
+                    >
+                        <span class="flex items-center justify-center">
+                            <svg class="w-5 h-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                            </svg>
+                            Close
+                        </span>
+                    </button>
+                </div>
+
+                <button
+                    @click="refreshStatus(valve.id)"
+                    :disabled="loading"
+                    class="w-full mt-3 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-gray-300 rounded-lg transition"
+                >Refresh Status</button>
+            </div>
+        </template>
+    </div>
+
+    <div x-show="valves.length === 0" class="bg-gray-800 rounded-lg p-12 text-center">
+        <svg class="mx-auto h-12 w-12 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
+        </svg>
+        <h3 class="mt-2 text-sm font-medium text-white">No valves</h3>
+        <p class="mt-1 text-sm text-gray-400">Get started by adding a valve.</p>
+        <button @click="showAddModal = true" class="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg">
+            Add Valve
+        </button>
+    </div>
+
+    <!-- Add Valve Modal -->
+    <div x-show="showAddModal" x-cloak class="fixed inset-0 z-50 overflow-y-auto">
+        <div class="flex items-center justify-center min-h-screen px-4">
+            <div class="fixed inset-0 bg-black opacity-50" @click="showAddModal = false"></div>
+            <div class="relative bg-gray-800 rounded-lg max-w-md w-full p-6">
+                <h2 class="text-xl font-bold text-white mb-4">Add New Valve</h2>
+
+                <form @submit.prevent="addValve">
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-300">Device</label>
+                            <select x-model="newValve.device_id" required class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white">
+                                <option value="">Select device...</option>
+                                <template x-for="device in valveDevices" :key="device.id">
+                                    <option :value="device.id" x-text="device.name + ' (' + device.node_id + ')'"></option>
+                                </template>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label class="block text-sm font-medium text-gray-300">Channel (0-3)</label>
+                            <input type="number" x-model="newValve.channel" min="0" max="3" required
+                                class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white">
+                        </div>
+
+                        <div>
+                            <label class="block text-sm font-medium text-gray-300">Name</label>
+                            <input type="text" x-model="newValve.name" required
+                                class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white"
+                                placeholder="e.g., Garden Zone 1">
+                        </div>
+                    </div>
+
+                    <div class="flex justify-end space-x-3 mt-6">
+                        <button type="button" @click="showAddModal = false"
+                            class="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg">Cancel</button>
+                        <button type="submit" :disabled="loading"
+                            class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg">Add Valve</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    function valvesPage() {
+        return {
+            loading: false,
+            valves: [],
+            valveDevices: [],
+            showAddModal: false,
+            newValve: { device_id: '', channel: 0, name: '' },
+
+            async init() {
+                await this.loadData();
+            },
+
+            async loadData() {
+                try {
+                    const [valves, devices] = await Promise.all([
+                        api('GET', '/api/valves'),
+                        api('GET', '/api/devices')
+                    ]);
+                    this.valves = valves;
+                    this.valveDevices = devices.filter(d => d.device_type === 'valve_node');
+                } catch (e) {
+                    showToast('Failed to load data', 'error');
+                }
+            },
+
+            async controlValve(id, action) {
+                this.loading = true;
+                try {
+                    const result = await api('POST', `/api/valves/${id}/${action}`);
+                    showToast(result.message, result.success ? 'success' : 'error');
+                    await this.loadData();
+                } catch (e) {
+                    showToast('Failed to control valve', 'error');
+                }
+                this.loading = false;
+            },
+
+            async refreshStatus(id) {
+                this.loading = true;
+                try {
+                    await api('GET', `/api/valves/${id}/status`);
+                    await this.loadData();
+                    showToast('Status refreshed', 'success');
+                } catch (e) {
+                    showToast('Failed to refresh status', 'error');
+                }
+                this.loading = false;
+            },
+
+            async addValve() {
+                this.loading = true;
+                try {
+                    await api('POST', '/api/valves', this.newValve);
+                    showToast('Valve added', 'success');
+                    this.showAddModal = false;
+                    this.newValve = { device_id: '', channel: 0, name: '' };
+                    await this.loadData();
+                } catch (e) {
+                    showToast('Failed to add valve', 'error');
+                }
+                this.loading = false;
+            },
+
+            formatDate(dateStr) {
+                return new Date(dateStr).toLocaleString();
+            }
+        }
+    }
+</script>
+{% endblock %}

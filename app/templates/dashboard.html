@@ -1,0 +1,299 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - Solar Control{% endblock %}
+
+{% block content %}
+<div x-data="dashboard()" x-init="init()">
+    <div class="mb-6">
+        <h1 class="text-2xl font-bold text-white">Dashboard</h1>
+        <p class="text-gray-400">System overview and quick controls</p>
+    </div>
+
+    <!-- Status Cards -->
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+        <!-- Devices Online -->
+        <div class="bg-gray-800 rounded-lg p-6">
+            <div class="flex items-center justify-between">
+                <div>
+                    <p class="text-gray-400 text-sm">Devices Online</p>
+                    <p class="text-2xl font-bold text-white" x-text="stats.devicesOnline + '/' + stats.devicesTotal"></p>
+                </div>
+                <div class="p-3 bg-blue-600 rounded-full">
+                    <svg class="h-6 w-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                    </svg>
+                </div>
+            </div>
+        </div>
+
+        <!-- Valves Open -->
+        <div class="bg-gray-800 rounded-lg p-6">
+            <div class="flex items-center justify-between">
+                <div>
+                    <p class="text-gray-400 text-sm">Valves Open</p>
+                    <p class="text-2xl font-bold text-white" x-text="stats.valvesOpen + '/' + stats.valvesTotal"></p>
+                </div>
+                <div class="p-3 bg-green-600 rounded-full">
+                    <svg class="h-6 w-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707" />
+                    </svg>
+                </div>
+            </div>
+        </div>
+
+        <!-- VFDs Running -->
+        <div class="bg-gray-800 rounded-lg p-6">
+            <div class="flex items-center justify-between">
+                <div>
+                    <p class="text-gray-400 text-sm">VFDs Running</p>
+                    <p class="text-2xl font-bold text-white" x-text="stats.vfdsRunning + '/' + stats.vfdsTotal"></p>
+                </div>
+                <div class="p-3 bg-yellow-600 rounded-full">
+                    <svg class="h-6 w-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                    </svg>
+                </div>
+            </div>
+        </div>
+
+        <!-- Active Schedules -->
+        <div class="bg-gray-800 rounded-lg p-6">
+            <div class="flex items-center justify-between">
+                <div>
+                    <p class="text-gray-400 text-sm">Active Schedules</p>
+                    <p class="text-2xl font-bold text-white" x-text="stats.schedulesActive"></p>
+                </div>
+                <div class="p-3 bg-purple-600 rounded-full">
+                    <svg class="h-6 w-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Quick Controls -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+        <!-- Valves Quick Control -->
+        <div class="bg-gray-800 rounded-lg p-6">
+            <h2 class="text-lg font-semibold text-white mb-4">Valve Controls</h2>
+            <div class="space-y-3">
+                <template x-for="valve in valves" :key="valve.id">
+                    <div class="flex items-center justify-between bg-gray-700 rounded-lg p-4">
+                        <div>
+                            <p class="font-medium text-white" x-text="valve.name"></p>
+                            <p class="text-sm text-gray-400">
+                                Channel <span x-text="valve.channel"></span> -
+                                <span :class="valve.state === 'open' ? 'text-green-400' : 'text-red-400'" x-text="valve.state"></span>
+                            </p>
+                        </div>
+                        <div class="flex space-x-2">
+                            <button
+                                @click="controlValve(valve.id, 'open')"
+                                :disabled="valve.state === 'open' || loading"
+                                class="px-3 py-1 bg-green-600 hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm rounded"
+                            >Open</button>
+                            <button
+                                @click="controlValve(valve.id, 'close')"
+                                :disabled="valve.state === 'closed' || loading"
+                                class="px-3 py-1 bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm rounded"
+                            >Close</button>
+                        </div>
+                    </div>
+                </template>
+                <div x-show="valves.length === 0" class="text-gray-400 text-center py-4">
+                    No valves registered. <a href="/valves" class="text-blue-400 hover:underline">Add valves</a>
+                </div>
+            </div>
+        </div>
+
+        <!-- VFD Quick Control -->
+        <div class="bg-gray-800 rounded-lg p-6">
+            <h2 class="text-lg font-semibold text-white mb-4">VFD Controls</h2>
+            <div class="space-y-3">
+                <template x-for="vfd in vfds" :key="vfd.id">
+                    <div class="bg-gray-700 rounded-lg p-4">
+                        <div class="flex items-center justify-between mb-3">
+                            <div>
+                                <p class="font-medium text-white" x-text="vfd.name"></p>
+                                <p class="text-sm text-gray-400">
+                                    <span :class="vfd.running ? 'text-green-400' : 'text-gray-400'" x-text="vfd.running ? 'Running' : 'Stopped'"></span>
+                                    - <span x-text="vfd.frequency.toFixed(1)"></span> Hz
+                                </p>
+                            </div>
+                            <div class="flex space-x-2">
+                                <button
+                                    @click="controlVFD(vfd.id, 'start')"
+                                    :disabled="vfd.running || loading"
+                                    class="px-3 py-1 bg-green-600 hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm rounded"
+                                >Start</button>
+                                <button
+                                    @click="controlVFD(vfd.id, 'stop')"
+                                    :disabled="!vfd.running || loading"
+                                    class="px-3 py-1 bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm rounded"
+                                >Stop</button>
+                            </div>
+                        </div>
+                        <div class="flex items-center space-x-3">
+                            <span class="text-sm text-gray-400">Freq:</span>
+                            <input
+                                type="range"
+                                min="0"
+                                max="60"
+                                step="0.5"
+                                x-model="vfd.targetFreq"
+                                class="flex-1 h-2 bg-gray-600 rounded-lg appearance-none cursor-pointer"
+                            >
+                            <span class="text-sm text-white w-16" x-text="vfd.targetFreq + ' Hz'"></span>
+                            <button
+                                @click="setVFDFrequency(vfd.id, vfd.targetFreq)"
+                                :disabled="loading"
+                                class="px-3 py-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm rounded"
+                            >Set</button>
+                        </div>
+                        <div class="grid grid-cols-3 gap-2 mt-3 text-sm">
+                            <div class="bg-gray-600 rounded p-2">
+                                <p class="text-gray-400">Current</p>
+                                <p class="text-white" x-text="vfd.output_current.toFixed(1) + ' A'"></p>
+                            </div>
+                            <div class="bg-gray-600 rounded p-2">
+                                <p class="text-gray-400">DC Voltage</p>
+                                <p class="text-white" x-text="vfd.dc_voltage.toFixed(0) + ' V'"></p>
+                            </div>
+                            <div class="bg-gray-600 rounded p-2">
+                                <p class="text-gray-400">Output V</p>
+                                <p class="text-white" x-text="vfd.output_voltage.toFixed(0) + ' V'"></p>
+                            </div>
+                        </div>
+                    </div>
+                </template>
+                <div x-show="vfds.length === 0" class="text-gray-400 text-center py-4">
+                    No VFDs registered. <a href="/vfds" class="text-blue-400 hover:underline">Add VFDs</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Recent Activity -->
+    <div class="bg-gray-800 rounded-lg p-6">
+        <h2 class="text-lg font-semibold text-white mb-4">Recent Activity</h2>
+        <div class="space-y-2">
+            <template x-for="event in recentEvents" :key="event.id">
+                <div class="flex items-center justify-between py-2 border-b border-gray-700">
+                    <div class="flex items-center">
+                        <span class="w-2 h-2 rounded-full mr-3"
+                            :class="{
+                                'bg-green-500': event.event_type.includes('open') || event.event_type.includes('start'),
+                                'bg-red-500': event.event_type.includes('close') || event.event_type.includes('stop') || event.event_type.includes('fault'),
+                                'bg-blue-500': event.event_type.includes('set') || event.event_type.includes('register'),
+                                'bg-gray-500': !event.event_type.includes('open') && !event.event_type.includes('close')
+                            }"></span>
+                        <span class="text-gray-300" x-text="event.details"></span>
+                    </div>
+                    <span class="text-sm text-gray-500" x-text="formatTime(event.timestamp)"></span>
+                </div>
+            </template>
+            <div x-show="recentEvents.length === 0" class="text-gray-400 text-center py-4">
+                No recent activity
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    function dashboard() {
+        return {
+            loading: false,
+            stats: {
+                devicesOnline: 0,
+                devicesTotal: 0,
+                valvesOpen: 0,
+                valvesTotal: 0,
+                vfdsRunning: 0,
+                vfdsTotal: 0,
+                schedulesActive: 0
+            },
+            valves: [],
+            vfds: [],
+            recentEvents: [],
+
+            async init() {
+                await this.loadData();
+                // Refresh data every 30 seconds
+                setInterval(() => this.loadData(), 30000);
+            },
+
+            async loadData() {
+                try {
+                    const [devices, valves, vfds, schedules, logs] = await Promise.all([
+                        api('GET', '/api/devices'),
+                        api('GET', '/api/valves'),
+                        api('GET', '/api/vfds'),
+                        api('GET', '/api/schedules'),
+                        api('GET', '/api/logs?per_page=10')
+                    ]);
+
+                    this.valves = valves;
+                    this.vfds = vfds.map(v => ({ ...v, targetFreq: v.frequency }));
+                    this.recentEvents = logs.events || [];
+
+                    this.stats = {
+                        devicesOnline: devices.filter(d => d.status === 'online').length,
+                        devicesTotal: devices.length,
+                        valvesOpen: valves.filter(v => v.state === 'open').length,
+                        valvesTotal: valves.length,
+                        vfdsRunning: vfds.filter(v => v.running).length,
+                        vfdsTotal: vfds.length,
+                        schedulesActive: schedules.filter(s => s.enabled).length
+                    };
+                } catch (e) {
+                    console.error('Failed to load data:', e);
+                }
+            },
+
+            async controlValve(id, action) {
+                this.loading = true;
+                try {
+                    const result = await api('POST', `/api/valves/${id}/${action}`);
+                    showToast(result.message, result.success ? 'success' : 'error');
+                    await this.loadData();
+                } catch (e) {
+                    showToast('Failed to control valve', 'error');
+                }
+                this.loading = false;
+            },
+
+            async controlVFD(id, action) {
+                this.loading = true;
+                try {
+                    const result = await api('POST', `/api/vfds/${id}/${action}`);
+                    showToast(result.message, result.success ? 'success' : 'error');
+                    await this.loadData();
+                } catch (e) {
+                    showToast('Failed to control VFD', 'error');
+                }
+                this.loading = false;
+            },
+
+            async setVFDFrequency(id, freq) {
+                this.loading = true;
+                try {
+                    const result = await api('POST', `/api/vfds/${id}/frequency`, { frequency: parseFloat(freq) });
+                    showToast(result.message, result.success ? 'success' : 'error');
+                    await this.loadData();
+                } catch (e) {
+                    showToast('Failed to set frequency', 'error');
+                }
+                this.loading = false;
+            },
+
+            formatTime(timestamp) {
+                const date = new Date(timestamp);
+                return date.toLocaleTimeString();
+            }
+        }
+    }
+</script>
+{% endblock %}

@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Solar Control{% endblock %}</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/htmx.org@1.9.10"></script>
+    <script defer src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <style>
+        [x-cloak] { display: none !important; }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 min-h-screen" x-data="{ sidebarOpen: false }">
+    <!-- Navigation -->
+    <nav class="bg-gray-800 border-b border-gray-700">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex items-center justify-between h-16">
+                <div class="flex items-center">
+                    <button @click="sidebarOpen = !sidebarOpen" class="md:hidden p-2 rounded-md text-gray-400 hover:text-white hover:bg-gray-700">
+                        <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
+                        </svg>
+                    </button>
+                    <div class="flex-shrink-0">
+                        <span class="text-xl font-bold text-blue-400">Solar Control</span>
+                    </div>
+                    <div class="hidden md:block ml-10">
+                        <div class="flex items-baseline space-x-4">
+                            <a href="/dashboard" class="px-3 py-2 rounded-md text-sm font-medium {% if request.url.path == '/dashboard' %}bg-gray-700 text-white{% else %}text-gray-300 hover:bg-gray-700 hover:text-white{% endif %}">Dashboard</a>
+                            <a href="/valves" class="px-3 py-2 rounded-md text-sm font-medium {% if request.url.path == '/valves' %}bg-gray-700 text-white{% else %}text-gray-300 hover:bg-gray-700 hover:text-white{% endif %}">Valves</a>
+                            <a href="/vfds" class="px-3 py-2 rounded-md text-sm font-medium {% if request.url.path == '/vfds' %}bg-gray-700 text-white{% else %}text-gray-300 hover:bg-gray-700 hover:text-white{% endif %}">VFDs</a>
+                            <a href="/schedules" class="px-3 py-2 rounded-md text-sm font-medium {% if request.url.path == '/schedules' %}bg-gray-700 text-white{% else %}text-gray-300 hover:bg-gray-700 hover:text-white{% endif %}">Schedules</a>
+                            <a href="/logs" class="px-3 py-2 rounded-md text-sm font-medium {% if request.url.path == '/logs' %}bg-gray-700 text-white{% else %}text-gray-300 hover:bg-gray-700 hover:text-white{% endif %}">Logs</a>
+                        </div>
+                    </div>
+                </div>
+                <div class="flex items-center">
+                    <div id="mesh-status" class="mr-4 flex items-center">
+                        <span class="h-2 w-2 rounded-full bg-gray-500 mr-2" id="mesh-indicator"></span>
+                        <span class="text-sm text-gray-400" id="mesh-text">Checking...</span>
+                    </div>
+                    <button onclick="logout()" class="px-3 py-2 rounded-md text-sm font-medium text-gray-300 hover:bg-gray-700 hover:text-white">Logout</button>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Mobile sidebar -->
+    <div x-show="sidebarOpen" x-cloak class="fixed inset-0 z-40 md:hidden" @click.away="sidebarOpen = false">
+        <div class="fixed inset-0 bg-gray-600 bg-opacity-75"></div>
+        <div class="fixed inset-y-0 left-0 flex flex-col w-64 bg-gray-800">
+            <div class="flex items-center justify-between h-16 px-4 border-b border-gray-700">
+                <span class="text-xl font-bold text-blue-400">Solar Control</span>
+                <button @click="sidebarOpen = false" class="text-gray-400 hover:text-white">
+                    <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+            <nav class="flex-1 px-2 py-4 space-y-1">
+                <a href="/dashboard" class="block px-3 py-2 rounded-md text-base font-medium text-gray-300 hover:bg-gray-700 hover:text-white">Dashboard</a>
+                <a href="/valves" class="block px-3 py-2 rounded-md text-base font-medium text-gray-300 hover:bg-gray-700 hover:text-white">Valves</a>
+                <a href="/vfds" class="block px-3 py-2 rounded-md text-base font-medium text-gray-300 hover:bg-gray-700 hover:text-white">VFDs</a>
+                <a href="/schedules" class="block px-3 py-2 rounded-md text-base font-medium text-gray-300 hover:bg-gray-700 hover:text-white">Schedules</a>
+                <a href="/logs" class="block px-3 py-2 rounded-md text-base font-medium text-gray-300 hover:bg-gray-700 hover:text-white">Logs</a>
+            </nav>
+        </div>
+    </div>
+
+    <!-- Main content -->
+    <main class="max-w-7xl mx-auto py-6 px-4 sm:px-6 lg:px-8">
+        {% block content %}{% endblock %}
+    </main>
+
+    <!-- Toast notifications -->
+    <div id="toast-container" class="fixed bottom-4 right-4 z-50 space-y-2"></div>
+
+    <script>
+        // Check authentication
+        async function checkAuth() {
+            try {
+                const response = await fetch('/api/auth/me');
+                if (!response.ok) {
+                    window.location.href = '/login';
+                }
+            } catch (e) {
+                window.location.href = '/login';
+            }
+        }
+
+        // Logout
+        async function logout() {
+            await fetch('/api/auth/logout', { method: 'POST' });
+            window.location.href = '/login';
+        }
+
+        // Check mesh status
+        async function checkMeshStatus() {
+            try {
+                const response = await fetch('/api/mesh/status');
+                const data = await response.json();
+                const indicator = document.getElementById('mesh-indicator');
+                const text = document.getElementById('mesh-text');
+
+                if (data.connected) {
+                    indicator.className = 'h-2 w-2 rounded-full bg-green-500 mr-2';
+                    text.textContent = 'Mesh Connected';
+                } else {
+                    indicator.className = 'h-2 w-2 rounded-full bg-red-500 mr-2';
+                    text.textContent = 'Mesh Disconnected';
+                }
+            } catch (e) {
+                console.error('Failed to check mesh status');
+            }
+        }
+
+        // Toast notification
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const bgColor = type === 'success' ? 'bg-green-600' : type === 'error' ? 'bg-red-600' : 'bg-blue-600';
+            toast.className = `${bgColor} text-white px-4 py-2 rounded-lg shadow-lg transition-opacity duration-300`;
+            toast.textContent = message;
+            container.appendChild(toast);
+
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+
+        // API helper
+        async function api(method, url, data = null) {
+            const options = {
+                method,
+                headers: { 'Content-Type': 'application/json' },
+            };
+            if (data) options.body = JSON.stringify(data);
+
+            const response = await fetch(url, options);
+            return response.json();
+        }
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', () => {
+            checkAuth();
+            checkMeshStatus();
+            setInterval(checkMeshStatus, 10000);
+        });
+    </script>
+
+    {% block scripts %}{% endblock %}
+</body>
+</html>

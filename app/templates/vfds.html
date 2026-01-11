@@ -1,0 +1,267 @@
+{% extends "base.html" %}
+
+{% block title %}VFDs - Solar Control{% endblock %}
+
+{% block content %}
+<div x-data="vfdsPage()" x-init="init()">
+    <div class="flex justify-between items-center mb-6">
+        <div>
+            <h1 class="text-2xl font-bold text-white">VFD Control</h1>
+            <p class="text-gray-400">Manage Veichi solar pump drives</p>
+        </div>
+        <button
+            @click="showAddModal = true"
+            class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
+        >Add VFD</button>
+    </div>
+
+    <!-- VFDs Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <template x-for="vfd in vfds" :key="vfd.id">
+            <div class="bg-gray-800 rounded-lg p-6">
+                <div class="flex items-center justify-between mb-4">
+                    <h3 class="text-lg font-semibold text-white" x-text="vfd.name"></h3>
+                    <div class="flex items-center space-x-2">
+                        <span
+                            x-show="vfd.fault_code > 0"
+                            class="px-2 py-1 text-xs bg-red-600 text-white rounded-full"
+                        >FAULT</span>
+                        <span
+                            class="px-2 py-1 text-xs rounded-full"
+                            :class="vfd.running ? 'bg-green-600 text-white' : 'bg-gray-600 text-gray-300'"
+                            x-text="vfd.running ? 'RUNNING' : 'STOPPED'"
+                        ></span>
+                    </div>
+                </div>
+
+                <!-- Status Display -->
+                <div class="grid grid-cols-2 gap-4 mb-6">
+                    <div class="bg-gray-700 rounded-lg p-4 text-center">
+                        <p class="text-3xl font-bold text-blue-400" x-text="vfd.frequency.toFixed(1)"></p>
+                        <p class="text-sm text-gray-400">Frequency (Hz)</p>
+                    </div>
+                    <div class="bg-gray-700 rounded-lg p-4 text-center">
+                        <p class="text-3xl font-bold text-yellow-400" x-text="vfd.output_current.toFixed(1)"></p>
+                        <p class="text-sm text-gray-400">Current (A)</p>
+                    </div>
+                    <div class="bg-gray-700 rounded-lg p-4 text-center">
+                        <p class="text-2xl font-bold text-green-400" x-text="vfd.dc_voltage.toFixed(0)"></p>
+                        <p class="text-sm text-gray-400">DC Bus (V)</p>
+                    </div>
+                    <div class="bg-gray-700 rounded-lg p-4 text-center">
+                        <p class="text-2xl font-bold text-purple-400" x-text="vfd.output_voltage.toFixed(0)"></p>
+                        <p class="text-sm text-gray-400">Output (V)</p>
+                    </div>
+                </div>
+
+                <!-- Frequency Control -->
+                <div class="mb-6">
+                    <label class="block text-sm font-medium text-gray-300 mb-2">Set Frequency</label>
+                    <div class="flex items-center space-x-3">
+                        <input
+                            type="range"
+                            min="0"
+                            max="60"
+                            step="0.5"
+                            x-model="vfd.targetFreq"
+                            class="flex-1 h-2 bg-gray-600 rounded-lg appearance-none cursor-pointer"
+                        >
+                        <input
+                            type="number"
+                            x-model="vfd.targetFreq"
+                            min="0"
+                            max="60"
+                            step="0.5"
+                            class="w-20 px-2 py-1 bg-gray-700 border border-gray-600 rounded text-white text-center"
+                        >
+                        <span class="text-gray-400">Hz</span>
+                        <button
+                            @click="setFrequency(vfd.id, vfd.targetFreq)"
+                            :disabled="loading"
+                            class="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg"
+                        >Set</button>
+                    </div>
+                </div>
+
+                <!-- Control Buttons -->
+                <div class="flex space-x-3">
+                    <button
+                        @click="controlVFD(vfd.id, 'start')"
+                        :disabled="vfd.running || loading"
+                        class="flex-1 px-4 py-3 bg-green-600 hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition"
+                    >
+                        <span class="flex items-center justify-center">
+                            <svg class="w-5 h-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+                            </svg>
+                            Start
+                        </span>
+                    </button>
+                    <button
+                        @click="controlVFD(vfd.id, 'stop')"
+                        :disabled="!vfd.running || loading"
+                        class="flex-1 px-4 py-3 bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition"
+                    >
+                        <span class="flex items-center justify-center">
+                            <svg class="w-5 h-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z" />
+                            </svg>
+                            Stop
+                        </span>
+                    </button>
+                    <button
+                        @click="refreshStatus(vfd.id)"
+                        :disabled="loading"
+                        class="px-4 py-3 bg-gray-700 hover:bg-gray-600 text-gray-300 rounded-lg transition"
+                    >
+                        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                        </svg>
+                    </button>
+                </div>
+
+                <p class="text-xs text-gray-500 mt-4">
+                    Last updated: <span x-text="vfd.last_updated ? formatDate(vfd.last_updated) : 'Never'"></span>
+                </p>
+            </div>
+        </template>
+    </div>
+
+    <div x-show="vfds.length === 0" class="bg-gray-800 rounded-lg p-12 text-center">
+        <svg class="mx-auto h-12 w-12 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+        </svg>
+        <h3 class="mt-2 text-sm font-medium text-white">No VFDs</h3>
+        <p class="mt-1 text-sm text-gray-400">Get started by adding a VFD.</p>
+        <button @click="showAddModal = true" class="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg">
+            Add VFD
+        </button>
+    </div>
+
+    <!-- Add VFD Modal -->
+    <div x-show="showAddModal" x-cloak class="fixed inset-0 z-50 overflow-y-auto">
+        <div class="flex items-center justify-center min-h-screen px-4">
+            <div class="fixed inset-0 bg-black opacity-50" @click="showAddModal = false"></div>
+            <div class="relative bg-gray-800 rounded-lg max-w-md w-full p-6">
+                <h2 class="text-xl font-bold text-white mb-4">Add New VFD</h2>
+
+                <form @submit.prevent="addVFD">
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-300">Device</label>
+                            <select x-model="newVFD.device_id" required class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white">
+                                <option value="">Select device...</option>
+                                <template x-for="device in vfdDevices" :key="device.id">
+                                    <option :value="device.id" x-text="device.name + ' (' + device.node_id + ')'"></option>
+                                </template>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label class="block text-sm font-medium text-gray-300">Name</label>
+                            <input type="text" x-model="newVFD.name" required
+                                class="mt-1 block w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md text-white"
+                                placeholder="e.g., Solar Pump 1">
+                        </div>
+                    </div>
+
+                    <div class="flex justify-end space-x-3 mt-6">
+                        <button type="button" @click="showAddModal = false"
+                            class="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg">Cancel</button>
+                        <button type="submit" :disabled="loading"
+                            class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg">Add VFD</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    function vfdsPage() {
+        return {
+            loading: false,
+            vfds: [],
+            vfdDevices: [],
+            showAddModal: false,
+            newVFD: { device_id: '', name: '' },
+
+            async init() {
+                await this.loadData();
+                // Auto-refresh every 10 seconds
+                setInterval(() => this.loadData(), 10000);
+            },
+
+            async loadData() {
+                try {
+                    const [vfds, devices] = await Promise.all([
+                        api('GET', '/api/vfds'),
+                        api('GET', '/api/devices')
+                    ]);
+                    this.vfds = vfds.map(v => ({ ...v, targetFreq: v.frequency }));
+                    this.vfdDevices = devices.filter(d => d.device_type === 'vfd_node');
+                } catch (e) {
+                    showToast('Failed to load data', 'error');
+                }
+            },
+
+            async controlVFD(id, action) {
+                this.loading = true;
+                try {
+                    const result = await api('POST', `/api/vfds/${id}/${action}`);
+                    showToast(result.message, result.success ? 'success' : 'error');
+                    await this.loadData();
+                } catch (e) {
+                    showToast('Failed to control VFD', 'error');
+                }
+                this.loading = false;
+            },
+
+            async setFrequency(id, freq) {
+                this.loading = true;
+                try {
+                    const result = await api('POST', `/api/vfds/${id}/frequency`, { frequency: parseFloat(freq) });
+                    showToast(result.message, result.success ? 'success' : 'error');
+                    await this.loadData();
+                } catch (e) {
+                    showToast('Failed to set frequency', 'error');
+                }
+                this.loading = false;
+            },
+
+            async refreshStatus(id) {
+                this.loading = true;
+                try {
+                    await api('GET', `/api/vfds/${id}/status`);
+                    await this.loadData();
+                    showToast('Status refreshed', 'success');
+                } catch (e) {
+                    showToast('Failed to refresh status', 'error');
+                }
+                this.loading = false;
+            },
+
+            async addVFD() {
+                this.loading = true;
+                try {
+                    await api('POST', '/api/vfds', this.newVFD);
+                    showToast('VFD added', 'success');
+                    this.showAddModal = false;
+                    this.newVFD = { device_id: '', name: '' };
+                    await this.loadData();
+                } catch (e) {
+                    showToast('Failed to add VFD', 'error');
+                }
+                this.loading = false;
+            },
+
+            formatDate(dateStr) {
+                return new Date(dateStr).toLocaleString();
+            }
+        }
+    }
+</script>
+{% endblock %}
