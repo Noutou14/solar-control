@@ -1,13 +1,15 @@
 #!/bin/bash
 #
 # Cloudflare Tunnel Setup Script
-# For Raspberry Pi 5
+# For Raspberry Pi 5 - Solar Control System
+#
+# Security-hardened with Access policy guidance
 #
 
-set -e
+set -euo pipefail
 
 echo "=========================================="
-echo "Cloudflare Tunnel Setup"
+echo "Cloudflare Tunnel Setup (Security Hardened)"
 echo "=========================================="
 echo
 
@@ -18,60 +20,61 @@ YELLOW='\033[1;33m'
 CYAN='\033[0;36m'
 NC='\033[0m'
 
-print_status() {
-    echo -e "${GREEN}[*]${NC} $1"
-}
+print_status() { echo -e "${GREEN}[*]${NC} $1"; }
+print_warning() { echo -e "${YELLOW}[!]${NC} $1"; }
+print_error() { echo -e "${RED}[x]${NC} $1"; }
+print_info() { echo -e "${CYAN}[i]${NC} $1"; }
 
-print_warning() {
-    echo -e "${YELLOW}[!]${NC} $1"
-}
-
-print_error() {
-    echo -e "${RED}[x]${NC} $1"
-}
-
-print_info() {
-    echo -e "${CYAN}[i]${NC} $1"
-}
+# Security check: warn if running as root
+if [ "$EUID" -eq 0 ]; then
+    print_warning "Running as root. Credentials will be owned by root."
+    print_warning "Consider running as a dedicated service user instead."
+fi
 
 # Check if cloudflared is installed
 if ! command -v cloudflared &> /dev/null; then
     print_status "Installing cloudflared..."
 
-    # Detect architecture
     ARCH=$(uname -m)
-    if [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then
-        CLOUDFLARED_URL="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64.deb"
-    elif [ "$ARCH" = "x86_64" ]; then
-        CLOUDFLARED_URL="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb"
-    else
-        print_error "Unsupported architecture: $ARCH"
-        exit 1
-    fi
+    case "$ARCH" in
+        aarch64|arm64)
+            CLOUDFLARED_URL="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64.deb"
+            ;;
+        x86_64)
+            CLOUDFLARED_URL="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb"
+            ;;
+        armv7l)
+            CLOUDFLARED_URL="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm.deb"
+            ;;
+        *)
+            print_error "Unsupported architecture: $ARCH"
+            exit 1
+            ;;
+    esac
 
-    curl -L "$CLOUDFLARED_URL" -o /tmp/cloudflared.deb
-    sudo dpkg -i /tmp/cloudflared.deb
-    rm /tmp/cloudflared.deb
+    TMP_DEB=$(mktemp)
+    curl -fsSL "$CLOUDFLARED_URL" -o "$TMP_DEB"
+    sudo dpkg -i "$TMP_DEB"
+    rm -f "$TMP_DEB"
 
     print_status "cloudflared installed successfully"
 else
     print_status "cloudflared is already installed"
 fi
 
-# Check cloudflared version
-cloudflared --version
-
-echo
-print_info "This script will help you set up a Cloudflare Tunnel to expose"
-print_info "your Solar Control application to the internet securely."
+print_info "Version: $(cloudflared --version)"
 echo
 
-# Check if already authenticated
-if [ -f "$HOME/.cloudflared/cert.pem" ]; then
+# Authentication
+CONFIG_DIR="$HOME/.cloudflared"
+mkdir -p "$CONFIG_DIR"
+chmod 700 "$CONFIG_DIR"
+
+if [ -f "$CONFIG_DIR/cert.pem" ]; then
     print_warning "Cloudflare credentials already exist."
-    read -p "Do you want to re-authenticate? (y/N): " REAUTH
-    if [ "$REAUTH" != "y" ] && [ "$REAUTH" != "Y" ]; then
-        echo "Skipping authentication..."
+    read -rp "Do you want to re-authenticate? (y/N): " REAUTH
+    if [[ ! "$REAUTH" =~ ^[Yy]$ ]]; then
+        echo "Using existing credentials..."
     else
         print_status "Opening browser for Cloudflare authentication..."
         cloudflared tunnel login
@@ -84,15 +87,19 @@ fi
 
 # Get tunnel name
 echo
-read -p "Enter a name for your tunnel (e.g., solar-control): " TUNNEL_NAME
+read -rp "Enter a name for your tunnel (e.g., solar-control): " TUNNEL_NAME
 TUNNEL_NAME=${TUNNEL_NAME:-solar-control}
 
+# Sanitize tunnel name
+TUNNEL_NAME=$(echo "$TUNNEL_NAME" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g')
+
 # Check if tunnel already exists
-if cloudflared tunnel list | grep -q "$TUNNEL_NAME"; then
+if cloudflared tunnel list 2>/dev/null | grep -q "$TUNNEL_NAME"; then
     print_warning "Tunnel '$TUNNEL_NAME' already exists."
-    read -p "Use existing tunnel? (Y/n): " USE_EXISTING
-    if [ "$USE_EXISTING" = "n" ] || [ "$USE_EXISTING" = "N" ]; then
-        read -p "Enter a different name: " TUNNEL_NAME
+    read -rp "Use existing tunnel? (Y/n): " USE_EXISTING
+    if [[ "$USE_EXISTING" =~ ^[Nn]$ ]]; then
+        read -rp "Enter a different name: " TUNNEL_NAME
+        TUNNEL_NAME=$(echo "$TUNNEL_NAME" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g')
         print_status "Creating new tunnel: $TUNNEL_NAME"
         cloudflared tunnel create "$TUNNEL_NAME"
     fi
@@ -103,69 +110,110 @@ fi
 
 # Get tunnel ID
 TUNNEL_ID=$(cloudflared tunnel list | grep "$TUNNEL_NAME" | awk '{print $1}')
+if [ -z "$TUNNEL_ID" ]; then
+    print_error "Failed to get tunnel ID"
+    exit 1
+fi
 print_status "Tunnel ID: $TUNNEL_ID"
 
 # Get hostname
 echo
 print_info "You need a domain on Cloudflare to route traffic through the tunnel."
-print_info "The hostname will be like: solar.yourdomain.com"
-echo
-read -p "Enter the hostname for your tunnel (e.g., solar.yourdomain.com): " HOSTNAME
+read -rp "Enter the hostname for your tunnel (e.g., solar.yourdomain.com): " HOSTNAME
 
 if [ -z "$HOSTNAME" ]; then
     print_error "Hostname cannot be empty"
     exit 1
 fi
 
+# Extract domain for Access policy
+DOMAIN=$(echo "$HOSTNAME" | rev | cut -d. -f1-2 | rev)
+
+# Validate hostname format
+if [[ ! "$HOSTNAME" =~ ^[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*$ ]]; then
+    print_error "Invalid hostname format: $HOSTNAME"
+    exit 1
+fi
+
 # Route DNS
 print_status "Routing DNS for $HOSTNAME..."
-cloudflared tunnel route dns "$TUNNEL_NAME" "$HOSTNAME" || {
+cloudflared tunnel route dns "$TUNNEL_NAME" "$HOSTNAME" 2>/dev/null || {
     print_warning "DNS routing may already exist or require manual setup"
 }
 
-# Create config file
-CONFIG_DIR="$HOME/.cloudflared"
+# Create config file with security hardening
 CONFIG_FILE="$CONFIG_DIR/config.yml"
 
-print_status "Creating tunnel configuration..."
+print_status "Creating tunnel configuration with security hardening..."
 
-mkdir -p "$CONFIG_DIR"
 cat > "$CONFIG_FILE" << EOF
+# Cloudflare Tunnel Configuration
+# Solar Control System - Security Hardened
+
 tunnel: $TUNNEL_ID
 credentials-file: $CONFIG_DIR/$TUNNEL_ID.json
 
+# Metrics for monitoring (optional - bind to localhost only)
+metrics: localhost:3100
+
 # Origin server configuration
 originRequest:
+  # Connection settings
   connectTimeout: 30s
+  tcpKeepAlive: 30s
+
+  # TLS settings - keep enabled for production
   noTLSVerify: false
 
+  # HTTP/2 for better performance
+  http2Origin: true
+
+  # Keep-alive settings
+  keepAliveConnections: 10
+  keepAliveTimeout: 90s
+
+# Ingress rules
 ingress:
+  # Main application
   - hostname: $HOSTNAME
     service: http://localhost:8000
     originRequest:
       httpHostHeader: $HOSTNAME
+
+  # Catch-all rule (required)
   - service: http_status:404
 EOF
 
+chmod 600 "$CONFIG_FILE"
 print_status "Configuration saved to $CONFIG_FILE"
 
+# Set secure permissions on credentials
+if [ -f "$CONFIG_DIR/$TUNNEL_ID.json" ]; then
+    chmod 600 "$CONFIG_DIR/$TUNNEL_ID.json"
+fi
+
 # Test configuration
-print_status "Testing tunnel configuration..."
-cloudflared tunnel ingress validate
+print_status "Validating tunnel configuration..."
+if ! cloudflared tunnel ingress validate --config "$CONFIG_FILE"; then
+    print_error "Configuration validation failed"
+    exit 1
+fi
 
 # Install as system service
 echo
-read -p "Install tunnel as a system service? (Y/n): " INSTALL_SERVICE
+read -rp "Install tunnel as a system service? (Y/n): " INSTALL_SERVICE
 
-if [ "$INSTALL_SERVICE" != "n" ] && [ "$INSTALL_SERVICE" != "N" ]; then
+if [[ ! "$INSTALL_SERVICE" =~ ^[Nn]$ ]]; then
     print_status "Installing cloudflared as a service..."
 
-    # Copy config and credentials to system location with secure permissions
+    # Create system config directory
     sudo mkdir -p /etc/cloudflared
+
+    # Copy config with secure permissions
     sudo cp "$CONFIG_FILE" /etc/cloudflared/config.yml
     sudo cp "$CONFIG_DIR/$TUNNEL_ID.json" /etc/cloudflared/
 
-    # Set secure permissions on credentials
+    # Secure permissions (root:root, restrictive)
     sudo chmod 600 /etc/cloudflared/$TUNNEL_ID.json
     sudo chmod 644 /etc/cloudflared/config.yml
     sudo chown root:root /etc/cloudflared/$TUNNEL_ID.json
@@ -177,13 +225,13 @@ if [ "$INSTALL_SERVICE" != "n" ] && [ "$INSTALL_SERVICE" != "N" ]; then
     # Install service
     sudo cloudflared service install
 
-    # Start service
+    # Enable and start service
     print_status "Starting cloudflared service..."
-    sudo systemctl start cloudflared
     sudo systemctl enable cloudflared
+    sudo systemctl start cloudflared
 
-    # Check status
-    sleep 2
+    # Wait and check status
+    sleep 3
     if sudo systemctl is-active --quiet cloudflared; then
         print_status "Cloudflared service is running!"
     else
@@ -193,40 +241,53 @@ if [ "$INSTALL_SERVICE" != "n" ] && [ "$INSTALL_SERVICE" != "N" ]; then
     fi
 else
     print_info "To run the tunnel manually:"
-    echo "  cloudflared tunnel run $TUNNEL_NAME"
+    echo "  cloudflared tunnel --config $CONFIG_FILE run"
 fi
 
+# Print security recommendations
 echo
 echo "=========================================="
-echo "Cloudflare Tunnel Setup Complete!"
+echo "Setup Complete - Security Recommendations"
 echo "=========================================="
 echo
-echo "Your application will be available at:"
+echo -e "Your application will be available at:"
 echo -e "  ${CYAN}https://$HOSTNAME${NC}"
 echo
-echo -e "${YELLOW}IMPORTANT: Configure Cloudflare Access for security!${NC}"
+echo -e "${YELLOW}CRITICAL: Configure Cloudflare Access for authentication!${NC}"
 echo
-echo "To add authentication to your tunnel:"
-echo "1. Go to https://one.dash.cloudflare.com/"
-echo "2. Navigate to Access > Applications"
-echo "3. Click 'Add an application' > 'Self-hosted'"
-echo "4. Set application domain to: $HOSTNAME"
-echo "5. Configure authentication policy:"
-echo "   - Email-based one-time PIN"
-echo "   - Or integrate with identity provider (Google, GitHub, etc.)"
-echo "6. Save the application"
+echo "Option 1: Quick Setup via Dashboard"
+echo "  1. Go to https://one.dash.cloudflare.com/"
+echo "  2. Navigate to Access > Applications"
+echo "  3. Click 'Add an application' > 'Self-hosted'"
+echo "  4. Application domain: $HOSTNAME"
+echo "  5. Configure policy: Allow specific emails/domains"
 echo
-echo "This prevents unauthorized access to your solar control system!"
+echo "Option 2: Using Wrangler CLI (recommended for automation)"
+echo "  npx wrangler access app create solar-control \\"
+echo "    --domain $HOSTNAME \\"
+echo "    --type self-hosted"
 echo
-echo "Service commands:"
+echo "Recommended Access Policies:"
+echo "  - Email domain restriction (e.g., @yourdomain.com)"
+echo "  - Multi-factor authentication required"
+echo "  - Session duration: 24 hours max"
+echo "  - Country restrictions if applicable"
+echo
+echo "Additional Security Hardening:"
+echo "  1. Enable Cloudflare WAF rules for the hostname"
+echo "  2. Configure rate limiting in Cloudflare dashboard"
+echo "  3. Enable Bot Fight Mode"
+echo "  4. Review Security > Settings for additional options"
+echo
+echo "Service Commands:"
 echo "  sudo systemctl status cloudflared"
 echo "  sudo systemctl restart cloudflared"
 echo "  sudo journalctl -u cloudflared -f"
 echo
-echo "Tunnel management:"
+echo "Tunnel Management:"
 echo "  cloudflared tunnel list"
 echo "  cloudflared tunnel info $TUNNEL_NAME"
 echo
-print_warning "Make sure the Solar Control service is running:"
+print_warning "Ensure the Solar Control service is running on port 8000:"
 echo "  sudo systemctl status solar-control"
 echo

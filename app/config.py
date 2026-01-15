@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     mesh_channel_psk: str = ""  # REQUIRED: Generate unique PSK, never use default
     mesh_hop_limit: int = 3  # Limit mesh hops for control messages
     mesh_hmac_secret: str = ""  # REQUIRED: Shared secret for message authentication
+    mesh_use_binary_protocol: bool = False  # Use binary protocol (requires firmware v2+)
 
     # JWT
     jwt_algorithm: str = "HS256"

@@ -214,11 +214,23 @@ bool startCloseValve(uint8_t channel) {
     return true;
 }
 
+// Debounce flash writes - only save if state changed and after a delay
+static bool stateChanged = false;
+static unsigned long lastStateChangeTime = 0;
+#define FLASH_WRITE_DELAY_MS 5000  // Wait 5 seconds before writing to reduce flash wear
+
 void processValvePulses() {
     unsigned long now = millis();
 
     for (int i = 0; i < NUM_VALVES; i++) {
         if (pendingPulses[i].action != PULSE_NONE) {
+            // Handle millis() overflow: if startTime is in the future, reset it
+            if (pendingPulses[i].startTime > now &&
+                pendingPulses[i].startTime - now > 0x80000000UL) {
+                // Overflow occurred, adjust by treating difference as positive
+                pendingPulses[i].startTime = now;
+            }
+
             if (now - pendingPulses[i].startTime >= PULSE_DURATION_MS) {
                 // Complete the pulse - stop current
                 digitalWrite(VALVE_IN1_PINS[i], LOW);
@@ -235,10 +247,17 @@ void processValvePulses() {
 
                 pendingPulses[i].action = PULSE_NONE;
 
-                // Save state to flash
-                saveValveState();
+                // Mark state as changed, will be saved after delay to reduce flash wear
+                stateChanged = true;
+                lastStateChangeTime = now;
             }
         }
+    }
+
+    // Debounced flash write - save state after FLASH_WRITE_DELAY_MS of no changes
+    if (stateChanged && (now - lastStateChangeTime >= FLASH_WRITE_DELAY_MS)) {
+        saveValveState();
+        stateChanged = false;
     }
 }
 
@@ -306,13 +325,19 @@ String handleCommand(const char* json) {
         if (!doc.containsKey("ch")) {
             response["a"] = false;
             response["e"] = "missing_ch";
+        } else if (!doc.containsKey("st")) {
+            response["a"] = false;
+            response["e"] = "missing_st";
         } else {
             int channel = doc["ch"];
-            const char* state = doc["st"];
+            const char* state = doc["st"] | "";  // Default to empty string if null
 
             if (channel < 0 || channel >= NUM_VALVES) {
                 response["a"] = false;
                 response["e"] = "invalid_ch";
+            } else if (state == nullptr || state[0] == '\0') {
+                response["a"] = false;
+                response["e"] = "invalid_st";
             } else {
                 bool success = false;
                 if (strcmp(state, "o") == 0 || strcmp(state, "open") == 0) {

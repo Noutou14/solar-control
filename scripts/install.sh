@@ -165,9 +165,12 @@ sudo tee /etc/systemd/system/${SERVICE_NAME}.service > /dev/null << EOF
 [Unit]
 Description=Solar Control Web Application
 After=network.target
-# Wait for serial device to be ready
+# Optional dependency on Meshtastic device - service starts even if device missing
 Wants=dev-meshtastic.device
 After=dev-meshtastic.device
+# Restart policy for reliability
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -179,9 +182,30 @@ Restart=always
 RestartSec=10
 # Give some time for device initialization
 ExecStartPre=/bin/sleep 2
+# Watchdog - systemd will restart if no heartbeat for 120s
+WatchdogSec=120
+# Resource limits for solar/embedded systems
+MemoryMax=256M
+CPUQuota=80%
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=${SERVICE_NAME}
 
 [Install]
 WantedBy=multi-user.target
+EOF
+
+# Create logrotate configuration
+print_status "Configuring log rotation..."
+sudo tee /etc/logrotate.d/${SERVICE_NAME} > /dev/null << EOF
+/var/log/journal/*/${SERVICE_NAME}*.journal {
+    weekly
+    rotate 4
+    compress
+    missingok
+    notifempty
+}
 EOF
 
 # Reload systemd

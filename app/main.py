@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.database import init_db
 from app.api.routes import router as api_router
 from app.mesh.client import mesh_client
+from app.mesh.handlers import response_handler
 from app.scheduler import scheduler
 
 settings = get_settings()
@@ -22,6 +23,9 @@ async def lifespan(app: FastAPI):
     """Application lifespan events."""
     # Startup
     init_db()
+
+    # Start response handler cleanup task
+    await response_handler.start()
 
     # Start Meshtastic client in background
     asyncio.create_task(mesh_client.connect())
@@ -34,6 +38,7 @@ async def lifespan(app: FastAPI):
     # Shutdown
     scheduler.shutdown()
     await mesh_client.disconnect()
+    await response_handler.stop()
 
 
 app = FastAPI(

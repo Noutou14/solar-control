@@ -59,6 +59,10 @@
 #define VFD_MIN_FREQ 0.0f
 #define VFD_MAX_FREQ 60.0f
 
+// Power management for solar operation
+#define LOW_POWER_MODE_ENABLED true
+#define LOW_POWER_IDLE_MS 30000  // Enter low power mode after 30s of no commands
+
 // =============================================================================
 // Global Objects
 // =============================================================================
@@ -84,11 +88,23 @@ int msgBufferIndex = 0;
 enum ModbusState {
     MODBUS_IDLE,
     MODBUS_READING,
-    MODBUS_WAITING
+    MODBUS_WAITING,
+    MODBUS_VERIFY_START,   // Waiting to verify VFD start
+    MODBUS_VERIFY_STOP     // Waiting to verify VFD stop
 };
 
 ModbusState modbusState = MODBUS_IDLE;
 unsigned long modbusStartTime = 0;
+
+// VFD command result tracking for async verification
+struct VFDCommandResult {
+    bool pending;
+    bool success;
+    String requestId;
+    unsigned long timestamp;
+} vfdPendingResult = {false, false, "", 0};
+
+#define VFD_VERIFY_DELAY_MS 100  // Delay before reading back VFD status
 
 // Non-blocking LED state
 struct LEDState {
@@ -122,13 +138,16 @@ void feedWatchdog() {
 void rs485PreTransmission() {
     digitalWrite(RS485_RE_PIN, HIGH);  // Disable receiver
     digitalWrite(RS485_DE_PIN, HIGH);  // Enable driver
-    delayMicroseconds(100);  // Increased settling time
+    // RAK5802 uses optocoupled RS485 which needs longer settling time
+    // 500us is safe for most optocoupled transceivers
+    delayMicroseconds(500);
 }
 
 void rs485PostTransmission() {
     // Wait for UART TX buffer to complete
     RS485_SERIAL.flush();
-    delayMicroseconds(100);  // Increased settling time
+    // Allow time for last byte to fully transmit (at 9600 baud, ~1ms per byte)
+    delayMicroseconds(1200);
     digitalWrite(RS485_DE_PIN, LOW);   // Disable driver
     digitalWrite(RS485_RE_PIN, LOW);   // Enable receiver
 }
@@ -187,13 +206,41 @@ bool modbusReadRegisters(uint16_t startReg, uint8_t count, uint16_t* values) {
 // VFD Control Functions
 // =============================================================================
 
+bool vfdStartAsync() {
+    // Non-blocking version - initiates start, verification happens in processModbusUpdate()
+    Serial.println("Starting VFD (async)...");
+    bool success = modbusWriteRegister(REG_RUN_COMMAND, 1);
+    if (success) {
+        // Schedule non-blocking verification
+        modbusState = MODBUS_VERIFY_START;
+        modbusStartTime = millis();
+        // Optimistically assume started - will be corrected by verification
+        vfdStatus.running = true;
+    }
+    return success;
+}
+
+bool vfdStopAsync() {
+    // Non-blocking version - initiates stop, verification happens in processModbusUpdate()
+    Serial.println("Stopping VFD (async)...");
+    bool success = modbusWriteRegister(REG_RUN_COMMAND, 0);
+    if (success) {
+        // Schedule non-blocking verification
+        modbusState = MODBUS_VERIFY_STOP;
+        modbusStartTime = millis();
+        // Optimistically assume stopped - will be corrected by verification
+        vfdStatus.running = false;
+    }
+    return success;
+}
+
+// Legacy blocking versions for backward compatibility
 bool vfdStart() {
     Serial.println("Starting VFD...");
     bool success = modbusWriteRegister(REG_RUN_COMMAND, 1);
     if (success) {
-        // Read back actual status to verify
+        // Brief non-blocking pause is handled by RS485 timing
         uint16_t status;
-        delay(100);  // Brief delay for VFD to respond
         if (modbusReadRegisters(REG_RUN_STATUS, 1, &status)) {
             vfdStatus.running = (status & 0x01) != 0;
             if (!vfdStatus.running) {
@@ -211,9 +258,7 @@ bool vfdStop() {
     Serial.println("Stopping VFD...");
     bool success = modbusWriteRegister(REG_RUN_COMMAND, 0);
     if (success) {
-        // Read back actual status to verify
         uint16_t status;
-        delay(100);
         if (modbusReadRegisters(REG_RUN_STATUS, 1, &status)) {
             vfdStatus.running = (status & 0x01) != 0;
         } else {
@@ -275,10 +320,57 @@ void scheduleStatusUpdate() {
 }
 
 void processModbusUpdate() {
-    if (modbusState == MODBUS_READING) {
-        // Perform the read (still blocking, but we control when)
-        vfdReadStatus();
-        modbusState = MODBUS_IDLE;
+    unsigned long now = millis();
+
+    switch (modbusState) {
+        case MODBUS_READING:
+            // Perform the read (still blocking, but we control when)
+            vfdReadStatus();
+            modbusState = MODBUS_IDLE;
+            break;
+
+        case MODBUS_VERIFY_START:
+            // Wait for VFD to process command before verification
+            if (now - modbusStartTime >= VFD_VERIFY_DELAY_MS) {
+                uint16_t status;
+                if (modbusReadRegisters(REG_RUN_STATUS, 1, &status)) {
+                    vfdStatus.running = (status & 0x01) != 0;
+                    if (!vfdStatus.running) {
+                        Serial.println("WARNING: VFD did not start - check fault codes");
+                        // Read fault code
+                        uint16_t fault;
+                        if (modbusReadRegisters(REG_FAULT_CODE, 1, &fault)) {
+                            vfdStatus.faultCode = fault;
+                            if (fault != 0) {
+                                Serial.printf("VFD Fault Code: %d\n", fault);
+                            }
+                        }
+                    } else {
+                        Serial.println("VFD start verified");
+                    }
+                }
+                modbusState = MODBUS_IDLE;
+            }
+            break;
+
+        case MODBUS_VERIFY_STOP:
+            // Wait for VFD to process command before verification
+            if (now - modbusStartTime >= VFD_VERIFY_DELAY_MS) {
+                uint16_t status;
+                if (modbusReadRegisters(REG_RUN_STATUS, 1, &status)) {
+                    vfdStatus.running = (status & 0x01) != 0;
+                    if (vfdStatus.running) {
+                        Serial.println("WARNING: VFD did not stop");
+                    } else {
+                        Serial.println("VFD stop verified");
+                    }
+                }
+                modbusState = MODBUS_IDLE;
+            }
+            break;
+
+        default:
+            break;
     }
 }
 
